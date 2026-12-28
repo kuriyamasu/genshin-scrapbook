@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Genshin Scrapbook — a fan-made Genshin Impact character collection archive." />
+  <title>Genshin Scrapbook</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✦</text></svg>" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/genshin-impact-logo.webp" alt="Genshin Impact" class="brand-logo"
+           onerror="this.style.display='none'" />
+      <h1>Genshin Scrapbook</h1>
+    </div>
+    <div class="actions">
+      <button id="btn-import-json" title="Import collection from JSON file">Import JSON</button>
+      <button id="btn-export-json" title="Export owned characters">Export JSON</button>
+      <button id="btn-export-pdf" title="Export collection as PDF">Export PDF</button>
+      <button id="btn-reset" class="danger" title="Clear all owned marks">Reset</button>
+      <input type="file" id="import-file" accept="application/json" hidden />
+    </div>
+  </header>
+
+  <section class="stats-bar" id="stats-bar"></section>
+
+  <section class="filters">
+    <input id="search" type="text" placeholder="Search name / slug / region..." autocomplete="off" />
+    <select id="filter-element">
+      <option value="">All Elements</option>
+      <option value="pyro">Pyro</option>
+      <option value="hydro">Hydro</option>
+      <option value="anemo">Anemo</option>
+      <option value="electro">Electro</option>
+      <option value="dendro">Dendro</option>
+      <option value="cryo">Cryo</option>
+      <option value="geo">Geo</option>
+    </select>
+    <select id="filter-rarity">
+      <option value="">All Rarity</option>
+      <option value="5">5★</option>
+      <option value="4">4★</option>
+    </select>
+    <select id="filter-region">
+      <option value="">All Regions</option>
+    </select>
+    <select id="filter-weapon">
+      <option value="">All Weapons</option>
+      <option value="sword">Sword</option>
+      <option value="claymore">Claymore</option>
+      <option value="polearm">Polearm</option>
+      <option value="bow">Bow</option>
+      <option value="catalyst">Catalyst</option>
+    </select>
+    <select id="filter-sort">
+      <option value="order">Default Order</option>
+      <option value="name-asc">Name A → Z</option>
+      <option value="name-desc">Name Z → A</option>
+      <option value="rarity-desc">Highest Rarity</option>
+      <option value="version-desc">Latest Version</option>
+      <option value="release-desc">Latest Release</option>
+    </select>
+    <label class="toggle">
+      <input id="filter-owned" type="checkbox" />
+      Owned only
+    </label>
+    <label class="toggle">
+      <input id="filter-archon" type="checkbox" />
+      Archons only
+    </label>
+  </section>
+
+  <main id="grid" class="grid"></main>
+  <div id="pagination" class="pagination"></div>
+
+  <footer class="footer">
+    <p>Fan-made project · Includes unreleased / fan-made content (up to version 7.3) · Not affiliated with miHoYo/HoYoverse.</p>
+  </footer>
+
+  <div id="modal-overlay" class="modal-overlay" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <button id="modal-close" class="modal-close" aria-label="Close">×</button>
+      <div id="modal-content" class="modal-content"></div>
+    </div>
+  </div>
+  <canvas id="confetti-canvas" class="confetti-canvas" hidden></canvas>
+
+  <script src="js/storage.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
