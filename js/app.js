@@ -1,686 +1,316 @@
-let CHARACTERS = [];
-let CURRENT_PAGE = 1;
-const PER_PAGE = 24;
+const ASSET_EXT = { characters:'webp', elements:'svg', weapons:'webp', regions:'webp' };
+let allCharacters = [];
+let favorites = JSON.parse(localStorage.getItem('genshinFavorites')) || [];
+let collected = JSON.parse(localStorage.getItem('genshinCollected')) || [];
+let currentPage = 1;
+const itemsPerPage = 12;
 
-const ELEMENT_ICONS = {
-  pyro: '🔥', hydro: '💧', anemo: '🍃', electro: '⚡',
-  dendro: '🌿', cryo: '❄️', geo: '🪨'
-};
-
-function capitalize(s) {
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+function showToast(msg, type='info') {
+    const c = document.getElementById('toast-container');
+    const t = document.createElement('div');
+    t.className = `toast ${type}`;
+    t.textContent = msg;
+    c.appendChild(t);
+    setTimeout(() => t.classList.add('show'), 10);
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 3000);
 }
 
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, m => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[m]));
+function formatBirthday(s){const[m,d]=s.split('-').map(Number);return new Date(2000,m-1,d).toLocaleDateString('en-US',{month:'long',day:'numeric'});}
+function formatReleaseDate(s){const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});}
+
+async function loadData(){
+    const grid = document.getElementById('scrapbook-grid');
+    grid.className = 'skeleton-grid';
+    grid.innerHTML = Array(12).fill('<div class="sk-card"></div>').join('');
+    try{
+        const r = await fetch('data/genshin.json');
+        const raw = await r.json();
+        allCharacters = raw.map(item=>{const c={};for(const k in item){let v=item[k];if(typeof v==='string')v=v.trim();c[k.trim()]=v;}return c;});
+        populateFilters();
+        renderCharacters();
+        showToast('Archive data loaded successfully', 'success');
+    }catch(e){console.error('Failed to load JSON:',e); showToast('Error loading data', 'error');}
 }
 
-/* ================= MODAL SYSTEM ================= */
-const Modal = {
-  overlay: null,
-  content: null,
+function populateFilters(){
+    const add=(id,arr)=>{const s=document.getElementById(id);[...new Set(arr)].sort().forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v.toUpperCase();s.appendChild(o);});};
+    add('filter-element',allCharacters.map(c=>c.element));
+    add('filter-weapon',allCharacters.map(c=>c.weapon));
+    add('filter-region',allCharacters.map(c=>c.region));
+}
 
-  init() {
-    this.overlay = document.getElementById('modal-overlay');
-    this.content = document.getElementById('modal-content');
-    document.getElementById('modal-close')?.addEventListener('click', () => this.close());
-    this.overlay?.addEventListener('click', e => {
-      if (e.target === this.overlay) this.close();
+function renderCharacters(){
+    const grid=document.getElementById('scrapbook-grid');
+    grid.className = 'grid';
+    grid.innerHTML='';
+    const q=document.getElementById('search').value.toLowerCase();
+    const el=document.getElementById('filter-element').value;
+    const wp=document.getElementById('filter-weapon').value;
+    const rg=document.getElementById('filter-region').value;
+    const quality=document.getElementById('filter-quality').value;
+    const sort=document.getElementById('sort-by').value;
+    const favOnly=document.getElementById('show-favorites').checked;
+    const colOnly=document.getElementById('show-collected').checked;
+    const archonOnly=document.getElementById('show-archon').checked;
+
+    let list=allCharacters.filter(c=> c.name.toLowerCase().includes(q) && (el==='all'||c.element===el) && (wp==='all'||c.weapon===wp) && (rg==='all'||c.region===rg) && (quality==='all'||c.quality==quality) && (favOnly?favorites.includes(c.id):true) && (colOnly?collected.includes(c.id):true) && (archonOnly?c.archon===true:true));
+
+    list.sort((a,b)=>{
+        if(sort==='name')return a.name.localeCompare(b.name);
+        if(sort==='quality')return b.quality-a.quality;
+        if(sort==='archon')return (b.archon-a.archon)||a.orderVersion-b.orderVersion;
+        return a.orderVersion-b.orderVersion;
     });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !this.overlay?.hidden) this.close();
+
+    const totalPages = Math.ceil(list.length / itemsPerPage);
+    if (currentPage > totalPages) currentPage = 1;
+    if (currentPage < 1) currentPage = 1;
+    const start = (currentPage - 1) * itemsPerPage;
+    const paginatedList = list.slice(start, start + itemsPerPage);
+
+    paginatedList.forEach(c=>{
+        const isFav=favorites.includes(c.id), isCol=collected.includes(c.id);
+        const card=document.createElement('div');card.className='card';
+        card.onclick=(e)=>{if(!e.target.classList.contains('fav-btn') && !e.target.classList.contains('col-btn')) window.location.href = `detail.html?id=${c.id}`;};
+        const fav=document.createElement('button');fav.className=`fav-btn ${isFav?'active':''}`;fav.innerHTML='♥';fav.onclick=(e)=>{e.stopPropagation();toggleFav(c.id);};card.appendChild(fav);
+        const col=document.createElement('button');col.className=`col-btn ${isCol?'active':''}`;col.innerHTML='✓';col.onclick=(e)=>{e.stopPropagation();toggleCollected(c.id);};card.appendChild(col);
+        const img=document.createElement('img');img.src=`assets/characters/${c.slug}.${ASSET_EXT.characters}`;img.className='char-img';img.onerror=function(){this.style.display='none';};card.appendChild(img);
+        const h=document.createElement('h3');h.textContent=c.name.toUpperCase();card.appendChild(h);
+        const meta=document.createElement('div');meta.className='meta';
+        const ei=document.createElement('img');ei.src=`assets/elements/${c.element}.${ASSET_EXT.elements}`;meta.appendChild(ei);
+        const wi=document.createElement('img');wi.src=`assets/weapons/${c.weapon}.${ASSET_EXT.weapons}`;meta.appendChild(wi);
+        const st=document.createElement('span');st.className='stars';st.textContent='★'.repeat(c.quality);meta.appendChild(st);
+        if(c.region!=='none'){const ri=document.createElement('img');ri.src=`assets/regions/${c.region}.${ASSET_EXT.regions}`;meta.appendChild(ri);}
+        card.appendChild(meta);grid.appendChild(card);
     });
-  },
+    renderPaginationControls(totalPages);
+    updateDashboard();
+}
 
-  open(html) {
-    if (!this.overlay) this.init();
-    if (!this.overlay) return;
-    this.content.innerHTML = html;
-    this.overlay.hidden = false;
-  },
+function renderPaginationControls(totalPages) {
+    const container = document.getElementById('pagination-controls');
+    container.innerHTML = '';
+    if (totalPages <= 1) return;
+    const prevBtn = document.createElement('button');
+    prevBtn.className = 'page-btn'; prevBtn.textContent = '← PREV'; prevBtn.disabled = currentPage === 1;
+    prevBtn.onclick = () => { currentPage--; renderCharacters(); window.scrollTo({top: 0, behavior: 'smooth'}); };
+    container.appendChild(prevBtn);
+    let startPage = Math.max(1, currentPage - 2);
+    let endPage = Math.min(totalPages, currentPage + 2);
+    if (currentPage <= 3) endPage = Math.min(5, totalPages);
+    if (currentPage >= totalPages - 2) startPage = Math.max(1, totalPages - 4);
+    if (startPage > 1) {
+        const firstBtn = document.createElement('button'); firstBtn.className = 'page-btn'; firstBtn.textContent = '1';
+        firstBtn.onclick = () => { currentPage = 1; renderCharacters(); window.scrollTo({top: 0, behavior: 'smooth'}); };
+        container.appendChild(firstBtn);
+        if (startPage > 2) { const dots = document.createElement('span'); dots.textContent = '...'; dots.style.color = 'var(--text-muted)'; container.appendChild(dots); }
+    }
+    for (let i = startPage; i <= endPage; i++) {
+        const btn = document.createElement('button'); btn.className = `page-btn ${i === currentPage ? 'active' : ''}`; btn.textContent = i;
+        btn.onclick = () => { currentPage = i; renderCharacters(); window.scrollTo({top: 0, behavior: 'smooth'}); };
+        container.appendChild(btn);
+    }
+    if (endPage < totalPages) {
+        if (endPage < totalPages - 1) { const dots = document.createElement('span'); dots.textContent = '...'; dots.style.color = 'var(--text-muted)'; container.appendChild(dots); }
+        const lastBtn = document.createElement('button'); lastBtn.className = 'page-btn'; lastBtn.textContent = totalPages;
+        lastBtn.onclick = () => { currentPage = totalPages; renderCharacters(); window.scrollTo({top: 0, behavior: 'smooth'}); };
+        container.appendChild(lastBtn);
+    }
+    const nextBtn = document.createElement('button'); nextBtn.className = 'page-btn'; nextBtn.textContent = 'NEXT →'; nextBtn.disabled = currentPage === totalPages;
+    nextBtn.onclick = () => { currentPage++; renderCharacters(); window.scrollTo({top: 0, behavior: 'smooth'}); };
+    container.appendChild(nextBtn);
+}
 
-  close() {
-    if (this.overlay) this.overlay.hidden = true;
-  },
+function toggleFav(id){ favorites=favorites.includes(id)?favorites.filter(f=>f!==id):[...favorites,id]; localStorage.setItem('genshinFavorites',JSON.stringify(favorites)); renderCharacters(); showToast(favorites.includes(id) ? 'Added to Favorites' : 'Removed from Favorites', 'success'); }
+function toggleCollected(id){ collected=collected.includes(id)?collected.filter(c=>c!==id):[...collected,id]; localStorage.setItem('genshinCollected',JSON.stringify(collected)); renderCharacters(); showToast(collected.includes(id) ? 'Added to Collection' : 'Removed from Collection', 'success'); }
 
-  confirmClaim(character, onConfirm) {
-    this.open(`
-      <h3>Claim ${escapeHtml(character.name)}?</h3>
-      <p>This will mark the character as owned in your collection.</p>
-      <div class="modal-actions">
-        <button class="modal-btn" data-action="cancel">Cancel</button>
-        <button class="modal-btn primary" data-action="confirm">Claim</button>
-      </div>
-    `);
-    this.content.querySelector('[data-action="cancel"]').onclick = () => this.close();
-    this.content.querySelector('[data-action="confirm"]').onclick = () => onConfirm();
-  },
+function updateDashboard(){
+    const valid=id=>allCharacters.some(c=>c.id===id);
+    const owned=collected.filter(valid).length; const favs=favorites.filter(valid).length; const total=allCharacters.length;
+    const archons=allCharacters.filter(c=>c.archon&&collected.includes(c.id)).length; const pct=total?Math.round(owned/total*100):0;
+    document.getElementById('stat-owned').textContent=owned; document.getElementById('stat-total').textContent=total;
+    document.getElementById('stat-favs').textContent=favs; document.getElementById('stat-archons').textContent=archons;
+    document.getElementById('progress-pct').textContent=pct+'%'; document.getElementById('progress-fill').style.width=pct+'%';
+    const wrap=document.getElementById('element-progress');wrap.innerHTML='';
+    const elems=[...new Set(allCharacters.map(c=>c.element))].sort();
+    elems.forEach(el=>{
+        const tot=allCharacters.filter(c=>c.element===el).length; const own=allCharacters.filter(c=>c.element===el&&collected.includes(c.id)).length;
+        const p=tot?Math.round(own/tot*100):0; const d=document.createElement('div');d.className='el-item';
+        d.innerHTML=`<img src="assets/elements/${el}.${ASSET_EXT.elements}"><span>${el.toUpperCase()}</span><div class="el-bar"><span style="width:${p}%"></span></div><span>${own}/${tot}</span>`;
+        wrap.appendChild(d);
+    });
+}
 
-  confirmUnclaim(character, onConfirm) {
-    this.open(`
-      <h3>Unclaim ${escapeHtml(character.name)}?</h3>
-      <p>This will remove the character from your owned collection.</p>
-      <div class="modal-actions">
-        <button class="modal-btn" data-action="cancel">Cancel</button>
-        <button class="modal-btn danger" data-action="confirm">Unclaim</button>
-      </div>
-    `);
-    this.content.querySelector('[data-action="cancel"]').onclick = () => this.close();
-    this.content.querySelector('[data-action="confirm"]').onclick = () => onConfirm();
-  },
+function loadOwner(){ const name=localStorage.getItem('genshinOwner')||''; document.getElementById('owner-name').value=name; document.getElementById('owner-display').textContent=name?name.toUpperCase():'TRAVELER'; }
+document.getElementById('owner-name').addEventListener('input',e=>{ const v=e.target.value.trim(); localStorage.setItem('genshinOwner',v); document.getElementById('owner-display').textContent=v?v.toUpperCase():'TRAVELER'; });
 
-  confirmReset(onConfirm) {
-    this.open(`
-      <h3>Reset Collection?</h3>
-      <p>This will remove <strong>all owned marks</strong> from your collection. This action cannot be undone.</p>
-      <div class="modal-actions">
-        <button class="modal-btn" data-action="cancel">Cancel</button>
-        <button class="modal-btn danger" data-action="confirm">Reset</button>
-      </div>
-    `);
-    this.content.querySelector('[data-action="cancel"]').onclick = () => this.close();
-    this.content.querySelector('[data-action="confirm"]').onclick = () => onConfirm();
-  },
+['search','filter-element','filter-weapon','filter-region','filter-quality','sort-by','show-favorites','show-collected','show-archon'].forEach(id=>{
+    document.getElementById(id).addEventListener('input', () => { currentPage = 1; renderCharacters(); });
+    document.getElementById(id).addEventListener('change', () => { currentPage = 1; renderCharacters(); });
+});
 
-  showClaimSuccess(character) {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">🎉</div>
-        <h3>${escapeHtml(character.name)} Claimed!</h3>
-        <p>${escapeHtml(character.name)} has been added to your collection.</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">Nice!</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-  },
+// Custom Modal Logic
+const modalOverlay = document.getElementById('custom-modal-overlay');
+const modalTitle = document.getElementById('custom-modal-title');
+const modalMessage = document.getElementById('custom-modal-message');
+const cancelBtn = document.getElementById('modal-cancel-btn');
+const confirmBtn = document.getElementById('modal-confirm-btn');
+let pendingAction = null;
+function showCustomModal(title, message, actionCallback) { modalTitle.textContent = title; modalMessage.textContent = message; pendingAction = actionCallback; modalOverlay.classList.add('active'); }
+function closeModal() { modalOverlay.classList.remove('active'); pendingAction = null; }
+cancelBtn.addEventListener('click', closeModal);
+confirmBtn.addEventListener('click', () => { if (pendingAction) pendingAction(); closeModal(); });
+modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) closeModal(); });
 
-  showUnclaimSuccess(character) {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">🗑️</div>
-        <h3>${escapeHtml(character.name)} Unclaimed</h3>
-        <p>${escapeHtml(character.name)} has been removed from your collection.</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">OK</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-  },
+document.getElementById('reset-filters').addEventListener('click', () => {
+    document.getElementById('search').value = ''; document.getElementById('filter-element').value = 'all';
+    document.getElementById('filter-weapon').value = 'all'; document.getElementById('filter-region').value = 'all';
+    document.getElementById('filter-quality').value = 'all'; document.getElementById('sort-by').value = 'orderVersion';
+    document.getElementById('show-favorites').checked = false; document.getElementById('show-collected').checked = false; document.getElementById('show-archon').checked = false;
+    currentPage = 1; renderCharacters(); showToast('Filters and search cleared', 'info');
+});
 
-  showResetSuccess() {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">🧹</div>
-        <h3>Collection Reset</h3>
-        <p>All owned marks have been cleared.</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">OK</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-  },
+document.getElementById('reset-collection').addEventListener('click', () => {
+    showCustomModal('⚠ SYSTEM WARNING', 'This will permanently delete all your Favorites, Collected characters, and Journal Notes. This action cannot be undone.', () => {
+        favorites = []; collected = [];
+        localStorage.removeItem('genshinFavorites'); localStorage.removeItem('genshinCollected'); localStorage.removeItem('genshinNotes');
+        currentPage = 1; renderCharacters(); showToast('Collection and notes wiped successfully', 'success');
+    });
+});
 
-  showImportSuccess(count) {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">📥</div>
-        <h3>Import Successful</h3>
-        <p>Successfully imported <strong>${count}</strong> character(s) into your collection.</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">Great!</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-  },
+document.getElementById('export-pdf').addEventListener('click', () => {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const owner = localStorage.getItem('genshinOwner') || 'TRAVELER';
+    const date = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
-  showImportError(message) {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">⚠️</div>
-        <h3>Import Failed</h3>
-        <p>${escapeHtml(message)}</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">OK</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-  },
-
-  showCompletion(total) {
-    this.open(`
-      <div class="completion-box">
-        <div class="trophy">🏆</div>
-        <h3>100% Completion!</h3>
-        <p>You have claimed all ${total} characters. The Scrapbook is complete!</p>
-        <div class="modal-actions" style="justify-content:center">
-          <button class="modal-btn primary" data-action="close">Awesome!</button>
-        </div>
-      </div>
-    `);
-    this.content.querySelector('[data-action="close"]').onclick = () => this.close();
-    this.triggerConfetti();
-  },
-
-  triggerConfetti() {
-    const canvas = document.getElementById('confetti-canvas');
-    if (!canvas) return;
-    canvas.hidden = false;
-    const ctx = canvas.getContext('2d');
-    const W = canvas.width = window.innerWidth;
-    const H = canvas.height = window.innerHeight;
-    const colors = ['#d4af37', '#ff6b4a', '#4cc9f0', '#b388ff', '#74c69d', '#ffd166'];
-    const pieces = Array.from({ length: 140 }, () => ({
-      x: Math.random() * W,
-      y: Math.random() * -H,
-      r: Math.random() * 6 + 3,
-      c: colors[Math.floor(Math.random() * colors.length)],
-      vy: Math.random() * 3 + 2,
-      vx: Math.random() * 2 - 1,
-      rot: Math.random() * Math.PI,
-      vr: Math.random() * 0.1 - 0.05
-    }));
-
-    let frames = 0;
-    const maxFrames = 240;
-    const draw = () => {
-      ctx.clearRect(0, 0, W, H);
-      pieces.forEach(p => {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vr;
-        if (p.y > H + 20) { p.y = -10; p.x = Math.random() * W; }
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rot);
-        ctx.fillStyle = p.c;
-        ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r);
-        ctx.restore();
-      });
-      frames++;
-      if (frames < maxFrames) requestAnimationFrame(draw);
-      else {
-        ctx.clearRect(0, 0, W, H);
-        canvas.hidden = true;
-      }
+    // --- ELEMENTAL COLORS (RGB for jsPDF) ---
+    const elemColors = {
+        pyro: [236, 73, 35], hydro: [76, 194, 241], electro: [176, 143, 194],
+        cryo: [159, 214, 227], anemo: [116, 194, 168], geo: [250, 182, 50], dendro: [165, 200, 59]
     };
-    draw();
-  }
-};
 
-/* ================= URL STATE ================= */
-function getStateFromURL() {
-  const p = new URLSearchParams(location.search);
-  return {
-    page: Math.max(1, Number(p.get('page')) || 1),
-    q: p.get('q') || '',
-    element: p.get('element') || '',
-    rarity: p.get('rarity') || '',
-    region: p.get('region') || '',
-    weapon: p.get('weapon') || '',
-    sort: p.get('sort') || 'order',
-    owned: p.get('owned') === '1',
-    archon: p.get('archon') === '1'
-  };
-}
+    // --- PAGE 1: COVER & ANALYTICS ---
+    doc.setFillColor(5, 5, 10); doc.rect(0, 0, 210, 297, 'F');
+    doc.setTextColor(89, 175, 255); doc.setFontSize(44); doc.setFont('helvetica', 'bold');
+    doc.text('GENSHIN ARCHIVE', 105, 70, { align: 'center' });
+    doc.setTextColor(255, 255, 255); doc.setFontSize(16); doc.setFont('helvetica', 'normal');
+    doc.text(`Owner: ${owner.toUpperCase()}`, 105, 90, { align: 'center' });
+    doc.text(`Generated: ${date}`, 105, 100, { align: 'center' });
+    doc.setDrawColor(255, 217, 102); doc.setLineWidth(0.8); doc.line(60, 110, 150, 110);
 
-function setStateToURL() {
-  const p = new URLSearchParams();
-  if (CURRENT_PAGE > 1) p.set('page', CURRENT_PAGE);
-  const q = document.getElementById('search')?.value.trim();
-  const el = document.getElementById('filter-element')?.value;
-  const rar = document.getElementById('filter-rarity')?.value;
-  const reg = document.getElementById('filter-region')?.value;
-  const wpn = document.getElementById('filter-weapon')?.value;
-  const sort = document.getElementById('filter-sort')?.value;
-  if (q) p.set('q', q);
-  if (el) p.set('element', el);
-  if (rar) p.set('rarity', rar);
-  if (reg) p.set('region', reg);
-  if (wpn) p.set('weapon', wpn);
-  if (sort && sort !== 'order') p.set('sort', sort);
-  if (document.getElementById('filter-owned')?.checked) p.set('owned', '1');
-  if (document.getElementById('filter-archon')?.checked) p.set('archon', '1');
-  const qs = p.toString();
-  history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
-}
+    const total = allCharacters.length; const owned = collected.length;
+    const favs = favorites.length; const archons = allCharacters.filter(c => c.archon && collected.includes(c.id)).length;
+    const pct = total ? Math.round(owned/total*100) : 0;
 
-function applyStateToInputs(s) {
-  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-  set('search', s.q);
-  set('filter-element', s.element);
-  set('filter-rarity', s.rarity);
-  set('filter-region', s.region);
-  set('filter-weapon', s.weapon);
-  set('filter-sort', s.sort);
-  const owned = document.getElementById('filter-owned'); if (owned) owned.checked = s.owned;
-  const archon = document.getElementById('filter-archon'); if (archon) archon.checked = s.archon;
-}
+    doc.setFontSize(22); doc.setTextColor(255, 217, 102); doc.text('COLLECTION STATUS', 105, 130, { align: 'center' });
+    doc.setTextColor(255, 255, 255); doc.setFontSize(14);
+    doc.text(`Total Characters: ${total}`, 105, 145, { align: 'center' });
+    doc.text(`Collected: ${owned} (${pct}%)`, 105, 155, { align: 'center' });
+    doc.text(`Favorites: ${favs}`, 105, 165, { align: 'center' });
+    doc.text(`Archons Claimed: ${archons} / 7`, 105, 175, { align: 'center' });
 
-/* ================= DATA LOAD ================= */
-async function loadCharacters() {
-  const paths = ['data/genshin.json', 'data/characters.json', 'genshin.json'];
-  let raw = null;
-  for (const path of paths) {
-    try {
-      const res = await fetch(path);
-      if (res.ok) { raw = await res.json(); break; }
-    } catch {}
-  }
-  if (!raw) {
-    const grid = document.getElementById('grid');
-    if (grid) {
-      grid.innerHTML = `<div class="empty-state"><div class="big">⚠️</div><p>Failed to load JSON data. Make sure <code>data/genshin.json</code> exists and is served via a local server.</p></div>`;
-    }
-    return;
-  }
-  CHARACTERS = raw.map(c => ({
-    id: String(c.id),
-    slug: c.slug,
-    name: c.name,
-    gender: c.gender,
-    rarity: c.quality,
-    element: c.element,
-    weapon: c.weapon,
-    region: c.region,
-    archon: c.archon,
-    birthday: c.birthday,
-    version: c.version,
-    releaseDate: c.releaseDate,
-    image: `assets/characters/${c.slug}.webp`,
-    orderVersion: c.orderVersion || 0
-  }));
+    // Analytics Section
+    doc.setFontSize(18); doc.setTextColor(89, 175, 255); doc.text('COLLECTION ANALYTICS', 105, 200, { align: 'center' });
+    doc.setFontSize(11); doc.setTextColor(200, 200, 200); doc.setFont('helvetica', 'normal');
 
-  const regionSelect = document.getElementById('filter-region');
-  if (regionSelect) {
-    const regions = [...new Set(CHARACTERS.map(c => c.region).filter(Boolean))].sort();
-    regions.forEach(r => {
-      const opt = document.createElement('option');
-      opt.value = r;
-      opt.textContent = capitalize(r);
-      regionSelect.appendChild(opt);
-    });
-  }
-}
+    const getDist = (key) => {
+        const dist = {};
+        collected.forEach(id => { const c = allCharacters.find(x => x.id === id); if(c) { const val = c[key] || 'UNKNOWN'; dist[val] = (dist[val]||0)+1; }});
+        return Object.entries(dist).sort((a,b) => b[1]-a[1]);
+    };
 
-function getFilteredCharacters() {
-  const q = (document.getElementById('search')?.value || '').toLowerCase();
-  const el = (document.getElementById('filter-element')?.value || '').toLowerCase();
-  const rar = document.getElementById('filter-rarity')?.value || '';
-  const reg = (document.getElementById('filter-region')?.value || '').toLowerCase();
-  const wpn = (document.getElementById('filter-weapon')?.value || '').toLowerCase();
-  const sort = document.getElementById('filter-sort')?.value || 'order';
-  const ownedOnly = document.getElementById('filter-owned')?.checked || false;
-  const archonOnly = document.getElementById('filter-archon')?.checked || false;
-  const collection = Storage.load();
+    let yAnalytics = 215;
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 217, 102); doc.text('BY ELEMENT:', 30, yAnalytics);
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(226, 232, 240);
+    getDist('element').forEach(([k, v], i) => { doc.text(`${k.toUpperCase()}: ${v}`, 30, yAnalytics + 8 + (i*6)); });
 
-  let list = CHARACTERS.filter(c => {
-    if (q && !(`${c.name} ${c.slug} ${c.region}`.toLowerCase().includes(q))) return false;
-    if (el && c.element !== el) return false;
-    if (rar && String(c.rarity) !== rar) return false;
-    if (reg && c.region !== reg) return false;
-    if (wpn && c.weapon !== wpn) return false;
-    if (ownedOnly && !collection[c.id]) return false;
-    if (archonOnly && !c.archon) return false;
-    return true;
-  });
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 217, 102); doc.text('BY REGION:', 110, yAnalytics);
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(226, 232, 240);
+    getDist('region').forEach(([k, v], i) => { doc.text(`${k.toUpperCase()}: ${v}`, 110, yAnalytics + 8 + (i*6)); });
 
-  const cmp = {
-    'name-asc': (a, b) => a.name.localeCompare(b.name),
-    'name-desc': (a, b) => b.name.localeCompare(a.name),
-    'rarity-desc': (a, b) => b.rarity - a.rarity || a.name.localeCompare(b.name),
-    'version-desc': (a, b) => (b.orderVersion || 0) - (a.orderVersion || 0),
-    'release-desc': (a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''),
-    'order': () => 0
-  }[sort];
+    // --- TABLE DRAWING HELPER ---
+    const drawTable = (title, charList) => {
+        doc.addPage(); doc.setFillColor(5, 5, 10); doc.rect(0, 0, 210, 297, 'F');
+        doc.setTextColor(89, 175, 255); doc.setFontSize(22); doc.setFont('helvetica', 'bold');
+        doc.text(title, 15, 20);
 
-  if (cmp) list = [...list].sort(cmp);
-  return list;
-}
+        // Header
+        doc.setFillColor(10, 15, 30); doc.rect(15, 28, 180, 10, 'F');
+        doc.setTextColor(255, 217, 102); doc.setFontSize(10); doc.setFont('helvetica', 'bold');
+        doc.text('NAME', 15, 34);
+        doc.text('RARITY', 65, 34, { align: 'center' });
+        doc.text('ELEMENT', 90, 34, { align: 'center' });
+        doc.text('WEAPON', 115, 34, { align: 'center' });
+        doc.text('REGION', 140, 34);
+        doc.text('VERSION', 182, 34, { align: 'center' });
 
-/* ================= STATS & COMPLETION ================= */
-function renderStats() {
-  const bar = document.getElementById('stats-bar');
-  if (!bar) return;
-  const collection = Storage.load();
-  const ownedList = CHARACTERS.filter(c => collection[c.id]);
-  const owned = ownedList.length;
-  const total = CHARACTERS.length;
-  const pct = total ? Math.round((owned / total) * 100) : 0;
-  const fiveStar = ownedList.filter(c => c.rarity === 5).length;
-  const fourStar = ownedList.filter(c => c.rarity === 4).length;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        let y = 44; let pageNum = 1;
 
-  bar.innerHTML = `
-    <div class="progress-wrap">
-      <div class="stat-pill"><strong>${owned}/${total}</strong> (${pct}%)</div>
-      <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-    </div>
-    <div class="stat-pill">5★: <strong>${fiveStar}</strong></div>
-    <div class="stat-pill">4★: <strong>${fourStar}</strong></div>
-  `;
-}
+        charList.forEach((c, index) => {
+            if (y > 275) {
+                doc.addPage(); doc.setFillColor(5, 5, 10); doc.rect(0, 0, 210, 297, 'F');
+                doc.setFillColor(10, 15, 30); doc.rect(15, 15, 180, 10, 'F');
+                doc.setTextColor(255, 217, 102); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+                doc.text('NAME', 15, 21);
+                doc.text('RARITY', 65, 21, { align: 'center' });
+                doc.text('ELEMENT', 90, 21, { align: 'center' });
+                doc.text('WEAPON', 115, 21, { align: 'center' });
+                doc.text('REGION', 140, 21);
+                doc.text('VERSION', 182, 21, { align: 'center' });
+                y = 31; pageNum++;
+            }
 
-function checkCompletionAfterChange() {
-  const collection = Storage.load();
-  const ownedCount = CHARACTERS.filter(c => collection[c.id]).length;
-  if (CHARACTERS.length > 0 && ownedCount === CHARACTERS.length) {
-    Modal.showCompletion(CHARACTERS.length);
-    return true;
-  }
-  return false;
-}
+            if (index % 2 === 0) { doc.setFillColor(8, 12, 22); doc.rect(15, y - 4, 180, 8, 'F'); }
 
-/* ================= PAGINATION ================= */
-function renderPagination(totalPages) {
-  const pag = document.getElementById('pagination');
-  if (!pag) return;
-  if (totalPages <= 1) { pag.innerHTML = ''; return; }
+            // NAME
+            doc.setTextColor(226, 232, 240); doc.setFont('helvetica', 'normal');
+            doc.text(c.name.toUpperCase(), 15, y);
 
-  const parts = [];
-  const pushBtn = (p, label = p, active = false, disabled = false) => {
-    parts.push(`<button data-page="${p}" class="${active ? 'active' : ''}" ${disabled ? 'disabled' : ''}>${label}</button>`);
-  };
-  pushBtn(CURRENT_PAGE - 1, '←', false, CURRENT_PAGE === 1);
-  for (let i = 1; i <= totalPages; i++) {
-    if (i === 1 || i === totalPages || (i >= CURRENT_PAGE - 1 && i <= CURRENT_PAGE + 1)) {
-      pushBtn(i, i, i === CURRENT_PAGE);
-    } else if (i === CURRENT_PAGE - 2 || i === CURRENT_PAGE + 2) {
-      parts.push('<span class="ellipsis">…</span>');
-    }
-  }
-  pushBtn(CURRENT_PAGE + 1, '→', false, CURRENT_PAGE === totalPages);
-  pag.innerHTML = parts.join('');
+            // RARITY (Latin-1 safe text instead of Unicode stars)
+            doc.setTextColor(255, 217, 102);
+            doc.text(`${c.quality}-STAR`, 65, y, { align: 'center' });
 
-  pag.querySelectorAll('button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const p = Number(btn.dataset.page);
-      if (!p || p === CURRENT_PAGE || p < 1 || p > totalPages) return;
-      CURRENT_PAGE = p;
-      renderGrid();
-      setStateToURL();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-  });
-}
+            // ELEMENT (colored)
+            const eColor = elemColors[c.element] || [255,255,255];
+            doc.setTextColor(eColor[0], eColor[1], eColor[2]);
+            doc.text(c.element.toUpperCase(), 90, y, { align: 'center' });
 
-/* ================= GRID ================= */
-function renderGrid() {
-  const grid = document.getElementById('grid');
-  if (!grid) return;
-  const collection = Storage.load();
-  const filtered = getFilteredCharacters();
-  const totalPages = Math.ceil(filtered.length / PER_PAGE) || 1;
-  if (CURRENT_PAGE > totalPages) CURRENT_PAGE = totalPages;
-  const start = (CURRENT_PAGE - 1) * PER_PAGE;
-  const pageItems = filtered.slice(start, start + PER_PAGE);
+            // WEAPON
+            doc.setTextColor(226, 232, 240);
+            doc.text(c.weapon.toUpperCase(), 115, y, { align: 'center' });
 
-  if (pageItems.length === 0) {
-    grid.innerHTML = `
-      <div class="empty-state">
-        <div class="big">🔍</div>
-        <p>No characters match the current filters.</p>
-      </div>`;
-    renderPagination(1);
-    renderStats();
-    return;
-  }
+            // REGION
+            doc.text(c.region === 'none' ? 'UNKNOWN' : c.region.toUpperCase(), 140, y);
 
-  grid.innerHTML = pageItems.map(c => {
-    const owned = !!collection[c.id];
-    return `
-    <div class="card ${owned ? 'owned' : ''}" data-id="${c.id}">
-      ${owned ? '<span class="owned-mark">✓</span>' : ''}
-      <span class="badge">${c.rarity}★</span>
-      <img src="${c.image}" alt="${escapeHtml(c.name)}" loading="lazy"
-           onerror="this.onerror=null;this.src='https://placehold.co/300x400/141821/d4af37?text=${encodeURIComponent(c.name)}'" />
-      <div class="meta">
-        <span class="name">${escapeHtml(c.name)}</span>
-        <span class="sub">${ELEMENT_ICONS[c.element] || ''} ${capitalize(c.element)} · ${capitalize(c.weapon)}</span>
-        <button class="card-claim-btn ${owned ? 'owned' : ''}" data-claim="${c.id}">
-          ${owned ? '✓ Owned' : '+ Claim'}
-        </button>
-      </div>
-    </div>
-  `;
-  }).join('');
+            // VERSION
+            doc.text(c.version.toUpperCase(), 182, y, { align: 'center' });
 
-  grid.querySelectorAll('.card').forEach(card => {
-    card.addEventListener('click', e => {
-      if (e.target.closest('.card-claim-btn')) return;
-      location.href = `detail.html?id=${card.dataset.id}`;
-    });
-  });
-
-  grid.querySelectorAll('.card-claim-btn').forEach(btn => {
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      const id = btn.dataset.claim;
-      const c = CHARACTERS.find(x => x.id === id);
-      if (!c) return;
-      const owned = Storage.isOwned(id);
-
-      if (owned) {
-        Modal.confirmUnclaim(c, () => {
-          Storage.toggle(id, false);
-          renderGrid();
-          Modal.showUnclaimSuccess(c);
+            y += 9;
         });
-      } else {
-        Modal.confirmClaim(c, () => {
-          Storage.toggle(id, true);
-          renderGrid();
-          const isComplete = checkCompletionAfterChange();
-          if (!isComplete) {
-            Modal.showClaimSuccess(c);
-          }
-        });
-      }
-    });
-  });
 
-  renderPagination(totalPages);
-  renderStats();
-}
+        // Footer (simple, Latin-1 safe)
+        doc.setFontSize(8); doc.setTextColor(100, 100, 100);
+        doc.text(`Page ${pageNum} - Genshin Archive - ${owner.toUpperCase()}`, 105, 290, { align: 'center' });
+    };
 
-/* ================= DETAIL ================= */
-function renderDetail() {
-  const container = document.getElementById('detail');
-  if (!container) return;
-  const id = new URLSearchParams(location.search).get('id');
-  const idx = CHARACTERS.findIndex(x => x.id === id);
-  const c = CHARACTERS[idx];
-  if (!c) {
-    container.innerHTML = '<p>Character not found.</p>';
-    return;
-  }
+    const collectedChars = allCharacters.filter(c => collected.includes(c.id)).sort((a,b) => a.orderVersion - b.orderVersion);
+    const favoriteChars = allCharacters.filter(c => favorites.includes(c.id)).sort((a,b) => a.orderVersion - b.orderVersion);
 
-  const titleEl = document.getElementById('detail-title');
-  if (titleEl) titleEl.textContent = `${c.name} — Genshin Scrapbook`;
-  document.title = `${c.name} — Genshin Scrapbook`;
-
-  const owned = Storage.isOwned(c.id);
-  container.setAttribute('data-element', c.element);
-
-  container.innerHTML = `
-    <div class="detail-image-wrap">
-      <img id="detail-img" src="${c.image}" alt="${escapeHtml(c.name)}"
-           onerror="this.onerror=null;this.src='https://placehold.co/400x520/141821/d4af37?text=${encodeURIComponent(c.name)}'" />
-    </div>
-    <div class="detail-info">
-      <div class="detail-header">
-        <h2>${escapeHtml(c.name)}</h2>
-        <span class="rarity-stars">${'★'.repeat(c.rarity)}</span>
-        ${c.archon ? '<span class="archon-badge">Archon</span>' : ''}
-      </div>
-      <div class="stats-grid">
-        <div class="stat-item"><span>Element</span><strong>${ELEMENT_ICONS[c.element] || ''} ${capitalize(c.element)}</strong></div>
-        <div class="stat-item"><span>Weapon</span><strong>${capitalize(c.weapon)}</strong></div>
-        <div class="stat-item"><span>Region</span><strong>${capitalize(c.region)}</strong></div>
-        <div class="stat-item"><span>Gender</span><strong>${capitalize(c.gender)}</strong></div>
-        <div class="stat-item"><span>Birthday</span><strong>${c.birthday}</strong></div>
-        <div class="stat-item"><span>Release Version</span><strong>${c.version}</strong></div>
-        <div class="stat-item"><span>Release Date</span><strong>${c.releaseDate}</strong></div>
-        <div class="stat-item"><span>Slug</span><strong>${escapeHtml(c.slug)}</strong></div>
-      </div>
-      <button id="owned-toggle" class="owned-btn ${owned ? 'owned' : ''}">
-        ${owned ? '✓ Owned' : '+ Mark as Owned'}
-      </button>
-      <button id="copy-slug" class="owned-btn">Copy Slug</button>
-    </div>
-  `;
-
-  document.getElementById('detail-img')?.addEventListener('click', e => {
-    e.target.classList.toggle('zoomed');
-  });
-
-  document.getElementById('copy-slug')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(c.slug);
-  });
-
-  const btn = document.getElementById('owned-toggle');
-  btn?.addEventListener('click', () => {
-    const nowOwned = Storage.isOwned(c.id);
-    if (nowOwned) {
-      Modal.confirmUnclaim(c, () => {
-        Storage.toggle(c.id, false);
-        btn.classList.remove('owned');
-        btn.textContent = '+ Mark as Owned';
-        Modal.showUnclaimSuccess(c);
-      });
-    } else {
-      Modal.confirmClaim(c, () => {
-        Storage.toggle(c.id, true);
-        btn.classList.add('owned');
-        btn.textContent = '✓ Owned';
-        const isComplete = checkCompletionAfterChange();
-        if (!isComplete) {
-          Modal.showClaimSuccess(c);
-        }
-      });
+    if (collectedChars.length > 0) drawTable('COLLECTED CHARACTERS', collectedChars);
+    if (favoriteChars.length > 0) drawTable('FAVORITE CHARACTERS', favoriteChars);
+    if (collectedChars.length === 0 && favoriteChars.length === 0) {
+        doc.addPage(); doc.setFillColor(5, 5, 10); doc.rect(0, 0, 210, 297, 'F');
+        doc.setTextColor(255, 255, 255); doc.setFontSize(16); doc.text('No characters claimed yet.', 105, 150, { align: 'center' });
     }
-  });
 
-  const btnPrev = document.getElementById('btn-prev');
-  const btnNext = document.getElementById('btn-next');
-  if (btnPrev) {
-    btnPrev.disabled = idx <= 0;
-    btnPrev.onclick = () => { if (idx > 0) location.href = `detail.html?id=${CHARACTERS[idx - 1].id}`; };
-  }
-  if (btnNext) {
-    btnNext.disabled = idx >= CHARACTERS.length - 1;
-    btnNext.onclick = () => { if (idx < CHARACTERS.length - 1) location.href = `detail.html?id=${CHARACTERS[idx + 1].id}`; };
-  }
+    doc.save(`Genshin_Archive_${owner}.pdf`);
+    showToast('PDF Exported Successfully!', 'success');
+});
 
-  document.addEventListener('keydown', e => {
-    if (e.key === 'ArrowLeft' && idx > 0) location.href = `detail.html?id=${CHARACTERS[idx - 1].id}`;
-    if (e.key === 'ArrowRight' && idx < CHARACTERS.length - 1) location.href = `detail.html?id=${CHARACTERS[idx + 1].id}`;
-  });
-}
+document.getElementById('export-json').addEventListener('click',()=>{ const notes=JSON.parse(localStorage.getItem('genshinNotes')||'{}'); const owner=localStorage.getItem('genshinOwner')||''; const data={owner,favorites,collected,notes}; const url="data:text/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(data,null,2)); const a=document.createElement('a');a.href=url;a.download='genshin_archive_data.json'; document.body.appendChild(a);a.click();a.remove(); showToast('Data Saved to JSON', 'success'); });
+document.getElementById('import-json').addEventListener('click',()=>document.getElementById('file-input').click());
+document.getElementById('file-input').addEventListener('change',e=>{ const f=e.target.files[0];if(!f)return; const rd=new FileReader(); rd.onload=ev=>{try{const d=JSON.parse(ev.target.result); if(d.owner){localStorage.setItem('genshinOwner',d.owner);document.getElementById('owner-name').value=d.owner;document.getElementById('owner-display').textContent=d.owner.toUpperCase()||'TRAVELER';} if(d.favorites){favorites=d.favorites;localStorage.setItem('genshinFavorites',JSON.stringify(favorites));} if(d.collected){collected=d.collected;localStorage.setItem('genshinCollected',JSON.stringify(collected));} if(d.notes)localStorage.setItem('genshinNotes',JSON.stringify(d.notes)); renderCharacters();showToast('Data Loaded Successfully!', 'success');}catch(err){showToast('Invalid JSON File', 'error');}}; rd.readAsText(f); });
 
-/* ================= IMPORT / RESET ================= */
-function bindImportReset() {
-  const fileInput = document.getElementById('import-file');
-  document.getElementById('btn-import-json')?.addEventListener('click', () => fileInput?.click());
-  fileInput?.addEventListener('change', async e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      let rawImported = {};
-
-      if (Array.isArray(data)) {
-        data.forEach(c => { if (c.id) rawImported[String(c.id)] = true; });
-      } else if (Array.isArray(data.characters)) {
-        data.characters.forEach(c => { if (c.id) rawImported[String(c.id)] = true; });
-      } else if (data && typeof data === 'object') {
-        rawImported = data;
-      }
-
-      const validIds = new Set(CHARACTERS.map(c => c.id));
-      const imported = {};
-      let skipped = 0;
-      Object.keys(rawImported).forEach(id => {
-        if (validIds.has(id)) imported[id] = true;
-        else skipped++;
-      });
-
-      const count = Object.keys(imported).length;
-
-      if (count === 0) {
-        Modal.showImportError('No valid character IDs found in the file.');
-      } else if (Storage.importCollection(imported)) {
-        renderGrid();
-        const isComplete = checkCompletionAfterChange();
-        if (!isComplete) {
-          Modal.showImportSuccess(count);
-          if (skipped > 0) console.warn(`Skipped ${skipped} unknown IDs.`);
-        }
-      } else {
-        Modal.showImportError('Unrecognized file format. Please use a valid export JSON.');
-      }
-    } catch {
-      Modal.showImportError('Failed to read or parse the JSON file.');
-    }
-    fileInput.value = '';
-  });
-
-  document.getElementById('btn-reset')?.addEventListener('click', () => {
-    Modal.confirmReset(() => {
-      Storage.reset();
-      renderGrid();
-      Modal.showResetSuccess();
-    });
-  });
-}
-
-/* ================= INIT ================= */
-async function init() {
-  Modal.init();
-  await loadCharacters();
-
-  if (document.getElementById('grid')) {
-    const s = getStateFromURL();
-    CURRENT_PAGE = s.page;
-    applyStateToInputs(s);
-
-    ['search', 'filter-element', 'filter-rarity', 'filter-region', 'filter-weapon', 'filter-sort', 'filter-owned', 'filter-archon']
-      .forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.addEventListener('input', () => {
-          CURRENT_PAGE = 1;
-          renderGrid();
-          setStateToURL();
-        });
-      });
-
-    document.getElementById('btn-export-json')
-      ?.addEventListener('click', () => Exporter.confirmExportJSON(() => Exporter.toJSON()));
-    document.getElementById('btn-export-pdf')
-      ?.addEventListener('click', () => Exporter.confirmExportPDF(() => Exporter.toPDF()));
-
-    bindImportReset();
-
-    document.addEventListener('keydown', e => {
-      if (e.key === '/' && document.activeElement?.id !== 'search') {
-        e.preventDefault();
-        document.getElementById('search')?.focus();
-      }
-    });
-
-    renderGrid();
-  }
-
-  if (document.getElementById('detail')) {
-    renderDetail();
-  }
-}
-
-init();
+loadOwner(); loadData();
